@@ -1,10 +1,17 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using Org.BouncyCastle.Pqc.Crypto.Lms;
 using PolitechBackend.Data;
 using PolitechBackend.Models.Enitities;
 using PolitechBackend.Services.Interfaces;
 using PolitechBackend.Services.SecurityService;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using Tracker.TelegramBot.Configuration;
 using static Org.BouncyCastle.Crypto.Engines.SM2Engine;
 
 namespace PolitechBackend.Services
@@ -15,12 +22,14 @@ namespace PolitechBackend.Services
         private readonly AppDBContext _DBContext;
         private readonly IVerificationCodeService _VerificationCodeService;
         private readonly ITelegramBotService _TelegramBotService;
+        private BotConfiguration config;
 
-        public AuthUserService(AppDBContext appDBContext, IVerificationCodeService generateVerificationCodeService, ITelegramBotService telegramBotService) 
+        public AuthUserService(AppDBContext appDBContext, IVerificationCodeService generateVerificationCodeService, ITelegramBotService telegramBotService, IOptions<BotConfiguration> options) 
         {
             _DBContext = appDBContext;
             _VerificationCodeService = generateVerificationCodeService;
             _TelegramBotService = telegramBotService;
+            config = options.Value;
         }
 
         public async Task<UserData?> RegisterUserAndReturn(UserData userData)
@@ -115,6 +124,31 @@ namespace PolitechBackend.Services
         public async Task<List<UniversityGroupsModel>> GetDataUniversity()
         {
             return await _DBContext.UniversityGroupsModels.ToListAsync();
+        }
+
+        public string GenerateJwtToken(UserData user)
+        {
+            var key = Encoding.ASCII.GetBytes(config.JwtKey);
+
+            var tokenDescriptor = new SecurityTokenDescriptor
+            {
+                Subject = new ClaimsIdentity(new[]
+                {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Email, user.EmailAddress ?? ""),
+            new Claim("TelegramId", user.TelegramId?.ToString() ?? "")
+        }),
+                // Больше не нужен double.Parse(), так как JwtExpiryInMinutes уже является int
+                Expires = DateTime.UtcNow.AddMinutes(config.JwtExpiryInMinutes),
+                Issuer = config.JwtIssuer,
+                Audience = config.JwtAudience,
+                SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
+            };
+
+            var tokenHandler = new JwtSecurityTokenHandler();
+            var token = tokenHandler.CreateToken(tokenDescriptor);
+
+            return tokenHandler.WriteToken(token);
         }
     }
 

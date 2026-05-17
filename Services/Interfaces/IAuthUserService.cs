@@ -11,5 +11,6 @@ namespace PolitechBackend.Services.Interfaces
         Task<bool> CheckAuthorizationByTelegramId(long telegramId);
         Task<List<UniversityGroupsModel>> GetDataUniversity();
         Task<UserData?> GetUserData(AuthorizationMethods authorizationMethod, string address);
+        string GenerateJwtToken(UserData user);
     }
 }

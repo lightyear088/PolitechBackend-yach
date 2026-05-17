@@ -12,11 +12,13 @@ using Telegram.Bot;
 using Telegram.Bot.Services;
 using Tracker.TelegramBot.Configuration;
 using Tracker.TelegramBot.Controllers;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+using System.Text;
 
 bool isUsedWebHook = false;
 
 var builder = WebApplication.CreateBuilder(args);
-
 
 // Конфигурация бота
 var botConfigurationSection = builder.Configuration.GetSection(BotConfiguration.Configuration);
@@ -30,14 +32,13 @@ builder.Services.AddHttpClient("telegram_bot_client")
         TelegramBotClientOptions options = new(botConfig.BotToken);
         return new TelegramBotClient(options, httpClient);
     });
+
 builder.Services.AddDbContext<AppDBContext>(options =>
 {
     options.UseNpgsql(builder.Configuration.GetConnectionString("DBConnection"));
 });
 
-
 builder.Services.AddScoped<UpdateHandler>();
-//builder.Services.AddHostedService<WebhookConfiguration>();
 
 builder.Services.AddScoped<IAuthUserService, AuthUserService>();
 builder.Services.AddScoped<IVerificationCodeService, VerificationCodeService>();
@@ -45,10 +46,31 @@ builder.Services.AddScoped<ISwapTechnology, SwapTechnology>();
 builder.Services.AddScoped<ITelegramBotService, TelegramBotService>();
 builder.Services.AddScoped<IScheduleService, ScheduleService>();
 
+var key = Encoding.ASCII.GetBytes(botConfiguration.JwtKey);
+
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKey = new SymmetricSecurityKey(key),
+        ValidateIssuer = true,
+        ValidIssuer = botConfiguration.JwtIssuer, // Изменено
+        ValidateAudience = true,
+        ValidAudience = botConfiguration.JwtAudience, // Изменено
+        ValidateLifetime = true,
+        ClockSkew = TimeSpan.Zero
+    };
+});
+
 builder.Services.AddControllers().AddNewtonsoftJson();
 builder.Services.AddControllersWithViews();
 
-// ��������� CORS
 if (isUsedWebHook)
 {
     builder.Services.AddHostedService<WebhookConfiguration>();
@@ -58,7 +80,7 @@ else
     builder.Services.AddScoped<ReceiverService>();
     builder.Services.AddHostedService<PollingService>();
 }
-// Настройка CORS
+
 var MyAllowSpecificOrigins = "_myAllowSpecificOrigins";
 builder.Services.AddCors(options =>
 {
@@ -66,10 +88,10 @@ builder.Services.AddCors(options =>
         policy =>
         {
             policy
-    .SetIsOriginAllowed(_ => true)
-    .AllowAnyMethod()
-    .AllowAnyHeader()
-    .AllowCredentials();
+                .SetIsOriginAllowed(_ => true)
+                .AllowAnyMethod()
+                .AllowAnyHeader()
+                .AllowCredentials();
         });
 });
 
@@ -80,19 +102,18 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDBContext>();
     db.Database.Migrate();
 }
-//using (var scope = app.Services.CreateScope())
-//{
-//    var db = scope.ServiceProvider.GetRequiredService<AppDBContext>();
-//    db.Database.EnsureCreated();
-//}
 
-// Использование CORS должно быть ДО маршрутизации контроллеров
 app.UseRouting();
 
-// CORS должен быть до MapControllers / MapControllerRoute
+// CORS должен подключаться строго до middleware аутентификации/авторизации
 app.UseCors(MyAllowSpecificOrigins);
 
-// Обработка OPTIONS-запросов (важно для CORS)
+// ==========================================
+// СЕКЦИЯ 3: MIDDLEWARE ДЛЯ JWT (ПОРЯДОК ВАЖЕН!)
+// ==========================================
+app.UseAuthentication(); // Проверяет наличие и валидность JWT-токена в заголовках
+app.UseAuthorization();  // Проверяет права доступа
+// ==========================================
 
 // Webhook для Telegram бота
 app.MapBotWebhookRoute<BotController>(route: botConfiguration.Route);
@@ -102,6 +123,4 @@ app.MapControllerRoute(
     name: "default",
     pattern: "api/{controller}/{action=index}/{id?}");
 
-
 app.Run();
-

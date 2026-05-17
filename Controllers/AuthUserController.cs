@@ -1,11 +1,16 @@
 ﻿using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.VisualBasic;
 using PolitechBackend.Data;
 using PolitechBackend.Models.Enitities;
 using PolitechBackend.Services;
 using PolitechBackend.Services.Interfaces;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
 
 namespace Tracker.TelegramBot.Controllers
 {
@@ -146,6 +151,32 @@ namespace Tracker.TelegramBot.Controllers
                     message = "User is not Registered."
                 });
             }
+        }
+
+        [HttpPost]
+        [Route("login")]
+        public async Task<ActionResult> Login([FromBody] LoginRequestDTO request)
+        {
+            var user = await _authUserService.GetUserData(request.Method, request.Address);
+
+            if (user == null)
+            {
+                return Unauthorized(new { status = "Error", message = "User not found." });
+            }
+
+            string tokenString = _authUserService.GenerateJwtToken(user);
+
+            return Ok(new
+            {
+                token = tokenString,
+                user = user
+            });
+        }
+
+        public class LoginRequestDTO
+        {
+            public AuthorizationMethods Method { get; set; }
+            public string Address { get; set; }
         }
 
     }
